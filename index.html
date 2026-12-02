@@ -151,7 +151,12 @@
     #pagador-contador { font-size: .92rem; }
 
     /* Curiosidades / récords por jugador */
-    .curiosidades-cell { text-align: left; max-width: 190px; }
+    .curiosidades-cell { text-align: left; }
+    /* Escritorio: Curiosidades más ancha (las etiquetas no se cortan) y Puntualidad estrecha */
+    @media (min-width: 768px) {
+      #tabla-jugadores td.c-curi { min-width: 340px; }
+      #tabla-jugadores th.th-punt, #tabla-jugadores td.c-punt { width: 64px; max-width: 64px; }
+    }
     .curiosidad-badge {
       display: inline-block; background: #fff8e6; border: 1px solid #ffe6a8; color: #8a6100;
       border-radius: 8px; padding: .1rem .4rem; font-size: .72rem; font-weight: 600;
@@ -562,7 +567,7 @@
             <th class="sortable">Táctica</th>
             <th class="sortable">Estamina</th>
             <th class="sortable">Asistencia</th>
-            <th class="sortable">Puntualidad</th>
+            <th class="sortable th-punt" title="Puntualidad">Punt.</th>
             <th class="sortable">Edad</th>
             <th class="sortable">Balance</th>
             <th class="sortable">Pagos</th>
