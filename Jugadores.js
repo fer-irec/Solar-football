@@ -442,14 +442,54 @@ function seleccionarCuriosidades(arr) {
     .forEach(t => cuantos.set(t, (cuantos.get(t) || 0) + 1)));
   return (arr || []).map(j => {
     const todas = j.curiosidadesTodas || [];
-    const curiosidades = todas
+    const records = todas
       .map((c, i) => ({ c, i, n: cuantos.get(tipo(c)) || 1 }))
       .sort((a, b) => a.n - b.n || a.i - b.i)
       .slice(0, MAX_CURIOSIDADES)
       .sort((a, b) => a.i - b.i)
       .map(x => x.c);
-    return { ...j, curiosidades };
+    // Si no llega al máximo con récords del grupo, se completa con sus datos personales
+    const extra = (j.curiosidadesPersonales || []).slice(0, Math.max(0, MAX_CURIOSIDADES - records.length));
+    return { ...j, curiosidades: [...records, ...extra] };
   });
+}
+
+/**
+ * Datos personales de cada jugador (no son récords del grupo). Sirven de relleno
+ * para que todo el que tenga el mínimo de partidos vea algo en Curiosidades.
+ * Van en orden de interés: se usan los primeros que quepan.
+ */
+function calcularDatosPersonales(statsMap, minPartidos = 3) {
+  const resultado = new Map();
+  statsMap.forEach((s, n) => {
+    if (s.jugados < minPartidos) return;
+    const tags = [];
+
+    // Su mejor socio: compañero con el que más ha ganado (mín. 2 victorias juntos)
+    let socio = null;
+    (s.companeros || new Map()).forEach((r, c) => {
+      if (r.v >= 2 && (!socio || r.v > socio.r.v || (r.v === socio.r.v && r.j < socio.r.j))) socio = { c, r };
+    });
+    if (socio) tags.push(`🤜🤛 Su socio: ${nombreBonito(socio.c)} (${socio.r.v}V juntos)`);
+
+    tags.push(`📊 Gana el ${Math.round((s.v / s.jugados) * 100)}% de sus partidos`);
+
+    // Su víctima favorita: rival al que más veces ha ganado (mín. 2)
+    let victima = null;
+    (s.rivales || new Map()).forEach((r, c) => {
+      if (r.v >= 2 && (!victima || r.v > victima.r.v)) victima = { c, r };
+    });
+    if (victima) tags.push(`🎯 Su víctima: ${nombreBonito(victima.c)} (${victima.r.v}V)`);
+
+    if (s.maxV >= 2) tags.push(`🔥 Su mejor racha: ${s.maxV} victorias`);
+    if (s.maxGoleada >= 3) tags.push(`💥 Su mayor victoria: +${s.maxGoleada}`);
+
+    const dif = (s.favorSum - s.contraSum) / s.jugados;
+    tags.push(`⚖️ Goles de su equipo: ${dif >= 0 ? "+" : ""}${dif.toFixed(1)}/partido`);
+
+    resultado.set(n, tags);
+  });
+  return resultado;
 }
 
 /** Nombre tal como aparece en la lista de jugadores (para mostrar en las curiosidades) */
@@ -628,6 +668,7 @@ function aplicarEstadisticasPartidos() {
 
   statsPorJugador = calcularEstadisticasPartidos(matchesTemporada);
   const curiosidadesPorJugador = calcularCuriosidades(statsPorJugador, MIN_PARTIDOS_CURIOSIDADES);
+  const personalesPorJugador = calcularDatosPersonales(statsPorJugador, MIN_PARTIDOS_CURIOSIDADES);
 
   jugadores = jugadores.map(j => {
     const key = normNombre(j.nombre);
@@ -644,6 +685,7 @@ function aplicarEstadisticasPartidos() {
       empates: s.e,
       balance: s.v - s.d,
       curiosidadesTodas: curiosidadesPorJugador.get(key) || [],
+      curiosidadesPersonales: personalesPorJugador.get(key) || [],
     };
   });
   jugadores = seleccionarCuriosidades(jugadores);
