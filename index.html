@@ -203,6 +203,7 @@
     .azul-circle { background-color: #007bff; }
     .rojo-circle { background-color: #dc3545; }
     .verde-circle { background-color: #28a745; }
+    .negro-circle { background-color: #212529; }
     .blanco-circle { background-color: #f8f9fa; border: 1px solid #ccc; }
     .naranja-circle { background-color: #fd7e14; }
 
@@ -281,6 +282,38 @@
     .chip-jugador { font-size: .72rem; font-weight: 600; padding: .18rem .55rem; border-radius: 999px; white-space: nowrap; }
     .chip-azul { background: #eaf3fc; color: #215d94; border: 1px solid #cfe2ff; }
     .chip-rojo { background: #fdecee; color: #a3283a; border: 1px solid #f5c2c7; }
+
+    /* Torneos en Historial */
+    .seccion-historial-titulo { font-weight: 700; color: var(--sf-blue-dark); }
+    .seccion-historial-titulo .fa-trophy { color: var(--sf-gold); }
+    .torneo-form-box {
+      background: var(--sf-surface); border: 1px solid var(--sf-border); border-radius: var(--sf-radius);
+      box-shadow: var(--sf-shadow); padding: 1.1rem 1.25rem;
+    }
+    .torneo-form-box .form-label { font-weight: 600; font-size: .88rem; }
+    .torneo-equipo-edit { border: 1px solid var(--sf-border); border-radius: 12px; padding: .75rem .85rem; height: 100%; background: #fbfdfe; }
+    .torneo-equipo-edit .chips { display: flex; flex-wrap: wrap; gap: .3rem; min-height: 1.6rem; margin: .5rem 0; }
+    .chip-quitar { border: 0; background: none; padding: 0 0 0 .25rem; color: inherit; opacity: .6; cursor: pointer; line-height: 1; }
+    .chip-quitar:hover { opacity: 1; }
+    .chip-torneo { background: #f1f5f7; color: var(--sf-text); border: 1px solid var(--sf-border); }
+    .chip-mvp { background: #fff4d6; color: #8a6100; border: 1px solid #ffe08a; }
+    .torneo-card {
+      background: var(--sf-surface); border: 1px solid var(--sf-border); border-radius: var(--sf-radius);
+      box-shadow: var(--sf-shadow); padding: 1.1rem 1.25rem; height: 100%;
+    }
+    .torneo-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; margin-bottom: .8rem; }
+    .torneo-card-nombre { font-weight: 800; color: var(--sf-blue-dark); font-size: 1.02rem; }
+    .torneo-card-fecha { font-size: .8rem; color: var(--sf-muted); font-weight: 600; }
+    .torneo-mvp {
+      background: #fff4d6; color: #8a6100; border: 1px solid #ffe08a; border-radius: 999px;
+      padding: .2rem .65rem; font-size: .78rem; font-weight: 700; white-space: nowrap;
+    }
+    .torneo-puesto { padding: .55rem 0; border-top: 1px dashed var(--sf-border); }
+    .torneo-puesto:first-of-type { border-top: 0; }
+    .torneo-puesto-head { display: flex; align-items: center; gap: .4rem; font-weight: 700; margin-bottom: .35rem; }
+    .torneo-medalla { font-size: 1.15rem; width: 1.6rem; text-align: center; }
+    .torneo-puesto-num { font-size: .85rem; color: var(--sf-muted); width: 1.6rem; text-align: center; }
+    .torneo-puesto.puesto-1 .torneo-puesto-head { color: var(--sf-blue-dark); }
 
     /* Desplegable "Temporada 25-26" en Historial */
     .temporada-anterior-toggle { display: inline-flex; align-items: center; gap: .5rem; }
@@ -514,6 +547,7 @@
           <option value="tactica">Táctica</option>
           <option value="estamina">Estamina</option>
           <option value="puntualidad">Puntualidad</option>
+          <option value="edad">Edad (mayor primero)</option>
         </select>
       </div>
       <div class="tabla-jugadores-wrap table-responsive">
@@ -529,6 +563,7 @@
             <th class="sortable">Estamina</th>
             <th class="sortable">Asistencia</th>
             <th class="sortable">Puntualidad</th>
+            <th class="sortable">Edad</th>
             <th class="sortable">Balance</th>
             <th class="sortable">Pagos</th>
             <th class="sortable">Media</th>
@@ -596,7 +631,7 @@
               <option value="4" selected>4 equipos</option>
               <option value="5">5 equipos</option>
             </select>
-            <div class="form-text">Se muestran columnas por equipo (Azul, Rojo, Verde, Blanco y Naranja si hay 5).</div>
+            <div class="form-text">Se muestran columnas por equipo (Azul, Rojo, Negro, Blanco y Naranja si hay 5).</div>
           </div>
         </div>
 
@@ -716,7 +751,64 @@
     <!-- Historial -->
     <div class="tab-pane fade" id="historial">
       <div class="container mt-4">
-        <h3 class="text-center mb-4">Historial de Partidos</h3>
+        <h3 class="text-center mb-4">Historial</h3>
+
+        <!-- Torneos: clasificación final, equipos y MVP -->
+        <section class="torneos-seccion mb-5">
+          <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+            <h4 class="seccion-historial-titulo mb-0"><i class="fas fa-trophy"></i> Torneos</h4>
+            <button class="btn btn-primary btn-sm" type="button" data-bs-toggle="collapse"
+                    data-bs-target="#form-torneo-historial-wrap" aria-expanded="false" aria-controls="form-torneo-historial-wrap">
+              <i class="fas fa-plus"></i> Guardar resultado de torneo
+            </button>
+          </div>
+
+          <div class="collapse mb-4" id="form-torneo-historial-wrap">
+            <div class="torneo-form-box">
+              <div class="row g-3 mb-3">
+                <div class="col-sm-4">
+                  <label for="torneo-fecha" class="form-label">Fecha</label>
+                  <input type="date" id="torneo-fecha" class="form-control">
+                </div>
+                <div class="col-sm-5">
+                  <label for="torneo-nombre" class="form-label">Nombre (opcional)</label>
+                  <input type="text" id="torneo-nombre" class="form-control" placeholder="p. ej. 6º Torneo Solar">
+                </div>
+                <div class="col-sm-3">
+                  <label for="torneo-num-equipos" class="form-label">Equipos</label>
+                  <select id="torneo-num-equipos" class="form-select">
+                    <option value="3">3</option>
+                    <option value="4" selected>4</option>
+                    <option value="5">5</option>
+                  </select>
+                </div>
+              </div>
+
+              <button id="torneo-cargar-generados" type="button" class="btn btn-outline-secondary btn-sm mb-3" hidden>
+                <i class="fas fa-download"></i> Cargar los equipos generados en "Torneo"
+              </button>
+
+              <div id="torneo-equipos-form" class="row row-cols-1 row-cols-md-2 g-3 mb-3"></div>
+
+              <div class="row g-3 align-items-end">
+                <div class="col-sm-6">
+                  <label for="torneo-mvp" class="form-label"><i class="fas fa-star"></i> MVP</label>
+                  <input type="text" id="torneo-mvp" class="form-control" list="torneo-mvp-lista" placeholder="Escribe o elige el MVP">
+                  <datalist id="torneo-mvp-lista"></datalist>
+                </div>
+                <div class="col-sm-6 text-sm-end">
+                  <button id="torneo-guardar" type="button" class="btn btn-success">
+                    <i class="fas fa-floppy-disk"></i> Guardar torneo
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="lista-torneos" class="row row-cols-1 row-cols-md-2 g-4"></div>
+        </section>
+
+        <h4 class="seccion-historial-titulo mb-3"><i class="fas fa-futbol"></i> Partidos</h4>
         <div id="lista-historial" class="row row-cols-1 row-cols-md-2 g-4"></div>
       </div>
     </div>
@@ -725,7 +817,7 @@
 
 <!-- Scripts -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="Jugadores.js?v=19"></script>
+<script src="Jugadores.js?v=21"></script>
 
 <script>
   document.addEventListener('DOMContentLoaded', function () {

@@ -126,6 +126,23 @@ const normNombre = v => _trim(v)
  *  - Elimina filas con todas las métricas a 0 (rellenos/guías)
  *  - Asegura números válidos (evita NaN)
  */
+/** Año de nacimiento razonable (1940..año actual) o null */
+function anioNacimientoValido(v) {
+  const n = Math.round(_num(v));
+  return n >= 1940 && n <= new Date().getFullYear() ? n : null;
+}
+
+/** Edad aproximada a partir del año (la hoja solo guarda el año, no la fecha exacta) */
+function edadDesdeNacimiento(anio) {
+  return anio ? new Date().getFullYear() - anio : null;
+}
+
+/** Media de edad de un equipo (solo jugadores con año de nacimiento). null si no hay ninguno */
+function mediaEdad(equipo) {
+  const edades = (equipo || []).map(j => j && j.edad).filter(e => Number.isFinite(e));
+  return edades.length ? edades.reduce((s, e) => s + e, 0) / edades.length : null;
+}
+
 function limpiarListaJugadores(rawArr) {
   const arr = Array.isArray(rawArr) ? rawArr : [];
   return arr
@@ -138,6 +155,8 @@ function limpiarListaJugadores(rawArr) {
       estamina: _num(j?.estamina),
       asistencia: _num(j?.asistencia),     // ⟵ nos aseguramos que venga como número
       puntualidad: Number.isFinite(Number(j?.puntualidad)) ? _num(j.puntualidad) : 3,
+      nacimiento: anioNacimientoValido(j?.nacimiento),
+      edad: edadDesdeNacimiento(anioNacimientoValido(j?.nacimiento)),
       grupo: j?.grupo || (/^visitor\b/i.test(_trim(j?.nombre)) ? "visitor" : "habitual")
     }))
     .filter(j => {
@@ -303,9 +322,16 @@ function aplicarPagos() {
     pagosPorJugador.set(key, (pagosPorJugador.get(key) || 0) + 1);
   });
 
-  const conPagos = arr => (arr || []).map(j => ({
-    ...j,
-    pagos: pagosPorJugador.get(normNombre(j.nombre)) || 0
+  // Curiosidad: quién ha pagado más veces (solo jugadores con el mínimo de partidos;
+  // se recalcula cada vez quitando la anterior y se vuelve a aplicar el tope por jugador)
+  const elegible = j => _num(j.partidosJugados) >= MIN_PARTIDOS_CURIOSIDADES;
+  const maxPagos = Math.max(0, ...(jugadores || []).filter(elegible)
+    .map(j => pagosPorJugador.get(normNombre(j.nombre)) || 0));
+  const conPagos = arr => seleccionarCuriosidades((arr || []).map(j => {
+    const pagos = pagosPorJugador.get(normNombre(j.nombre)) || 0;
+    const curiosidadesTodas = (j.curiosidadesTodas || []).filter(c => !c.startsWith("💰"));
+    if (maxPagos > 0 && pagos === maxPagos && elegible(j)) curiosidadesTodas.push(`💰 El que más paga (${pagos} ${pagos === 1 ? "vez" : "veces"})`);
+    return { ...j, pagos, curiosidadesTodas };
   }));
   jugadores        = conPagos(jugadores);
   jugadoresOriginal = conPagos(jugadoresOriginal);
@@ -339,7 +365,8 @@ function calcularEstadisticasPartidos(matches) {
   const stats = new Map();
   const getStat = nombre => {
     if (!stats.has(nombre)) {
-      stats.set(nombre, { jugados: 0, v: 0, d: 0, e: 0, curV: 0, curD: 0, maxV: 0, maxD: 0, favorSum: 0, contraSum: 0, jornadas: new Set() });
+      stats.set(nombre, { jugados: 0, v: 0, d: 0, e: 0, curV: 0, curD: 0, maxV: 0, maxD: 0, favorSum: 0, contraSum: 0, jornadas: new Set(),
+                          maxGoleada: 0, porteriasCero: 0, ajustados: 0, companeros: new Map(), rivales: new Map() });
     }
     return stats.get(nombre);
   };
@@ -352,7 +379,10 @@ function calcularEstadisticasPartidos(matches) {
     if (jornada) s.jornadas.add(jornada);   // varios partidos el mismo día = 1 jornada
     s.favorSum += golesFavor;
     s.contraSum += golesContra;
+    if (golesContra === 0) s.porteriasCero++;
+    if (Math.abs(golesFavor - golesContra) === 1) s.ajustados++;
     if (golesFavor > golesContra) {
+      s.maxGoleada = Math.max(s.maxGoleada, golesFavor - golesContra);
       s.v++; s.curV++; s.curD = 0; s.maxV = Math.max(s.maxV, s.curV);
     } else if (golesFavor < golesContra) {
       s.d++; s.curD++; s.curV = 0; s.maxD = Math.max(s.maxD, s.curD);
@@ -368,9 +398,64 @@ function calcularEstadisticasPartidos(matches) {
     const jornada = claveJornada(p.fecha);
     eq1.forEach(n => registrar(n, g1, g2, jornada));
     eq2.forEach(n => registrar(n, g2, g1, jornada));
+
+    // Duplas (compañeros de equipo) y duelos (rivales) para las curiosidades
+    const registrarRelaciones = (equipo, rivales, golesFavor, golesContra) => {
+      const gano = golesFavor > golesContra;
+      const propios = equipo.map(normNombre).filter(Boolean);
+      const ajenos = rivales.map(normNombre).filter(Boolean);
+      propios.forEach(n => {
+        const s = getStat(n);
+        propios.forEach(c => {
+          if (c === n) return;
+          const r = s.companeros.get(c) || { j: 0, v: 0 };
+          r.j++; if (gano) r.v++;
+          s.companeros.set(c, r);
+        });
+        ajenos.forEach(c => {
+          const r = s.rivales.get(c) || { j: 0, v: 0 };
+          r.j++; if (gano) r.v++;
+          s.rivales.set(c, r);
+        });
+      });
+    };
+    registrarRelaciones(eq1, eq2, g1, g2);
+    registrarRelaciones(eq2, eq1, g2, g1);
   });
 
   return stats;
+}
+
+const MAX_CURIOSIDADES = 4;   // como mucho se muestran 4 curiosidades por jugador
+const MIN_PARTIDOS_CURIOSIDADES = 3;
+
+/**
+ * Elige qué curiosidades ve cada jugador (máx. MAX_CURIOSIDADES).
+ * Cada récord se identifica por su emoji inicial; se priorizan los récords
+ * que comparten menos jugadores (los más exclusivos) y, a igualdad, el orden
+ * en que se calcularon. Parte de `curiosidadesTodas` (lista completa).
+ */
+function seleccionarCuriosidades(arr) {
+  const tipo = c => c.split(" ")[0];
+  const cuantos = new Map();
+  (arr || []).forEach(j => new Set((j.curiosidadesTodas || []).map(tipo))
+    .forEach(t => cuantos.set(t, (cuantos.get(t) || 0) + 1)));
+  return (arr || []).map(j => {
+    const todas = j.curiosidadesTodas || [];
+    const curiosidades = todas
+      .map((c, i) => ({ c, i, n: cuantos.get(tipo(c)) || 1 }))
+      .sort((a, b) => a.n - b.n || a.i - b.i)
+      .slice(0, MAX_CURIOSIDADES)
+      .sort((a, b) => a.i - b.i)
+      .map(x => x.c);
+    return { ...j, curiosidades };
+  });
+}
+
+/** Nombre tal como aparece en la lista de jugadores (para mostrar en las curiosidades) */
+function nombreBonito(key) {
+  const j = (jugadores || []).find(x => normNombre(x.nombre) === key);
+  return j ? j.nombre : key;
 }
 
 /**
@@ -409,6 +494,106 @@ function calcularCuriosidades(statsMap, minPartidos = 3) {
   elegibles.filter(([, s]) => (s.favorSum / s.jugados) === maxFavorProm)
     .forEach(([n]) => addTag(n, `⚽ Equipo más goleador (${maxFavorProm.toFixed(2)}/partido)`));
 
+  const maxE = Math.max(...elegibles.map(([, s]) => s.e));
+  if (maxE > 0) elegibles.filter(([, s]) => s.e === maxE).forEach(([n]) => addTag(n, `🤝 Más empates (${maxE})`));
+
+  const pctV = s => s.v / s.jugados;
+  const maxPct = Math.max(...elegibles.map(([, s]) => pctV(s)));
+  if (maxPct > 0) elegibles.filter(([, s]) => pctV(s) === maxPct)
+    .forEach(([n]) => addTag(n, `📈 Mejor % de victorias (${Math.round(maxPct * 100)}%)`));
+
+  const maxDif = Math.max(...elegibles.map(([, s]) => (s.favorSum - s.contraSum) / s.jugados));
+  if (maxDif > 0) elegibles.filter(([, s]) => (s.favorSum - s.contraSum) / s.jugados === maxDif)
+    .forEach(([n]) => addTag(n, `🎯 Mejor diferencia de goles (+${maxDif.toFixed(2)}/partido)`));
+
+  const maxGoleada = Math.max(...elegibles.map(([, s]) => s.maxGoleada || 0));
+  if (maxGoleada > 0) elegibles.filter(([, s]) => s.maxGoleada === maxGoleada)
+    .forEach(([n]) => addTag(n, `💥 Mayor goleada a favor (+${maxGoleada})`));
+
+  const maxCurV = Math.max(...elegibles.map(([, s]) => s.curV));
+  if (maxCurV >= 2) elegibles.filter(([, s]) => s.curV === maxCurV)
+    .forEach(([n]) => addTag(n, `🔛 En racha: ${maxCurV} victorias seguidas`));
+
+  const maxJornadas = Math.max(...elegibles.map(([, s]) => s.jornadas ? s.jornadas.size : 0));
+  if (maxJornadas > 0) elegibles.filter(([, s]) => s.jornadas && s.jornadas.size === maxJornadas)
+    .forEach(([n]) => addTag(n, `📅 Más jornadas jugadas (${maxJornadas})`));
+
+  const maxPartidos = Math.max(...elegibles.map(([, s]) => s.jugados));
+  elegibles.filter(([, s]) => s.jugados === maxPartidos)
+    .forEach(([n]) => addTag(n, `🏃 Más partidos jugados (${maxPartidos})`));
+
+  // Mejor dupla: pareja con más victorias jugando juntos (mín. `minPartidos` juntos)
+  let mejorDupla = 0;
+  const duplas = [];
+  elegibles.forEach(([n, s]) => (s.companeros || new Map()).forEach((r, c) => {
+    if (n < c && r.j >= minPartidos && r.v > 0) duplas.push([n, c, r]);
+  }));
+  duplas.forEach(([, , r]) => { mejorDupla = Math.max(mejorDupla, r.v); });
+  duplas.filter(([, , r]) => r.v === mejorDupla).forEach(([a, b, r]) => {
+    addTag(a, `👯 Mejor dupla con ${nombreBonito(b)} (${r.v}V en ${r.j})`);
+    addTag(b, `👯 Mejor dupla con ${nombreBonito(a)} (${r.v}V en ${r.j})`);
+  });
+
+  // Bestia negra: el rival contra el que más veces ha perdido (mín. `minPartidos` duelos)
+  elegibles.forEach(([n, s]) => {
+    let peor = null;
+    (s.rivales || new Map()).forEach((r, c) => {
+      if (r.j >= minPartidos && r.v === 0 && (!peor || r.j > peor.r.j)) peor = { c, r };
+    });
+    if (peor && peor.r.j >= minPartidos + 1) addTag(n, `😈 Nunca ha ganado a ${nombreBonito(peor.c)} (0/${peor.r.j})`);
+  });
+
+  // Invicto: ni una derrota en toda la temporada
+  elegibles.filter(([, s]) => s.d === 0)
+    .forEach(([n, s]) => addTag(n, `🏅 Invicto (${s.jugados} partidos sin perder)`));
+
+  const maxCero = Math.max(...elegibles.map(([, s]) => s.porteriasCero || 0));
+  if (maxCero > 0) elegibles.filter(([, s]) => s.porteriasCero === maxCero)
+    .forEach(([n]) => addTag(n, `🧤 Más porterías a cero (${maxCero})`));
+
+  const maxAjust = Math.max(...elegibles.map(([, s]) => s.ajustados || 0));
+  if (maxAjust > 0) elegibles.filter(([, s]) => s.ajustados === maxAjust)
+    .forEach(([n]) => addTag(n, `🎲 Más partidos decididos por 1 gol (${maxAjust})`));
+
+  const maxComp = Math.max(...elegibles.map(([, s]) => (s.companeros ? s.companeros.size : 0)));
+  if (maxComp > 0) elegibles.filter(([, s]) => s.companeros && s.companeros.size === maxComp)
+    .forEach(([n]) => addTag(n, `🌍 Más compañeros distintos (${maxComp})`));
+
+  // Rival favorito: más victorias contra un mismo rival (mín. `minPartidos` duelos)
+  let maxVRival = 0;
+  const victimas = [];
+  elegibles.forEach(([n, s]) => (s.rivales || new Map()).forEach((r, c) => {
+    if (r.j >= minPartidos && r.v > 0) victimas.push([n, c, r]);
+  }));
+  victimas.forEach(([, , r]) => { maxVRival = Math.max(maxVRival, r.v); });
+  victimas.filter(([, , r]) => r.v === maxVRival)
+    .forEach(([n, c, r]) => addTag(n, `😎 Le tiene tomada la medida a ${nombreBonito(c)} (${r.v}V de ${r.j})`));
+
+  // El clásico: la pareja de jugadores que más veces se ha enfrentado
+  let maxDuelos = 0;
+  const duelos = [];
+  elegibles.forEach(([n, s]) => (s.rivales || new Map()).forEach((r, c) => {
+    if (n < c && r.j >= minPartidos) duelos.push([n, c, r.j]);
+  }));
+  duelos.forEach(([, , j]) => { maxDuelos = Math.max(maxDuelos, j); });
+  duelos.filter(([, , j]) => j === maxDuelos).forEach(([a, b, j]) => {
+    addTag(a, `🎭 El clásico vs ${nombreBonito(b)} (${j} duelos)`);
+    addTag(b, `🎭 El clásico vs ${nombreBonito(a)} (${j} duelos)`);
+  });
+
+  // Racha de asistencia: más jornadas seguidas sin faltar
+  const todasJornadas = [...new Set([...statsMap.values()].flatMap(s => [...(s.jornadas || [])]))].sort();
+  const rachaAsis = s => {
+    let max = 0, cur = 0;
+    todasJornadas.forEach(d => { cur = s.jornadas && s.jornadas.has(d) ? cur + 1 : 0; max = Math.max(max, cur); });
+    return max;
+  };
+  const rachas = new Map(elegibles.map(([n, s]) => [n, rachaAsis(s)]));
+  const maxRachaAsis = Math.max(...rachas.values());
+  if (maxRachaAsis >= 2) rachas.forEach((r, n) => {
+    if (r === maxRachaAsis) addTag(n, `📆 ${r} jornadas seguidas sin faltar`);
+  });
+
   return resultado;
 }
 
@@ -442,7 +627,7 @@ function aplicarEstadisticasPartidos() {
   actualizarContadorTemporada();
 
   statsPorJugador = calcularEstadisticasPartidos(matchesTemporada);
-  const curiosidadesPorJugador = calcularCuriosidades(statsPorJugador, 3);
+  const curiosidadesPorJugador = calcularCuriosidades(statsPorJugador, MIN_PARTIDOS_CURIOSIDADES);
 
   jugadores = jugadores.map(j => {
     const key = normNombre(j.nombre);
@@ -458,9 +643,10 @@ function aplicarEstadisticasPartidos() {
       derrotas: s.d,
       empates: s.e,
       balance: s.v - s.d,
-      curiosidades: curiosidadesPorJugador.get(key) || [],
+      curiosidadesTodas: curiosidadesPorJugador.get(key) || [],
     };
   });
+  jugadores = seleccionarCuriosidades(jugadores);
 }
 
 /** Radar mini (SVG) de Ataque / Defensa / Táctica / Estamina, escala 0-5 */
@@ -573,6 +759,11 @@ function ordenarPor(columna) {
   } else {
     const dir = ordenActual.estado === 1 ? -1 : 1;
     jugadoresOrdenados.sort((a, b) => {
+      // Jugadores sin año de nacimiento: siempre al final al ordenar por edad
+      if (columna === "edad") {
+        const sinA = !Number.isFinite(a.edad), sinB = !Number.isFinite(b.edad);
+        if (sinA || sinB) return sinA === sinB ? 0 : sinA ? 1 : -1;
+      }
       const valor = (j, col) => {
         if (col === "media") return calcularMedia(j);
         if (col === "nombre") return j[col].toLowerCase();
@@ -655,6 +846,7 @@ function mostrarTabla() {
         </div>
       </td>
       <td class="det c-punt" data-label="Puntualidad"><span class="${colorClase(j.puntualidad)}">${_num(j.puntualidad)}</span></td>
+      <td class="det c-edad" data-label="Edad">${Number.isFinite(j.edad) ? `<span title="Nacido en ${j.nacimiento}">${j.edad}</span>` : `<span class="text-muted">—</span>`}</td>
       <td class="det c-bal" data-label="Balance"><span class="balance-badge ${balanceClass}" title="${record}">${balanceTxt}</span></td>
       <td class="det c-pagos" data-label="Pagos">${pagosHTML}</td>
       <td class="c-media"><span class="${colorClase(media)}">${media}</span></td>
@@ -770,8 +962,8 @@ function fotoJugadorHTML(nombre) {
 
 /* ========== Mostrar equipos (Partido/Torneo/Manual) ========== */
 function mostrarEquipos(equipos, contenedorId, modo="torneo") {
-  const colores = ["azul-circle", "rojo-circle", "verde-circle", "blanco-circle", "naranja-circle"];
-  const nombresColores = ["Azul", "Rojo", "Verde", "Blanco", "Naranja"];
+  const colores = ["azul-circle", "rojo-circle", "negro-circle", "blanco-circle", "naranja-circle"];
+  const nombresColores = ["Azul", "Rojo", "Negro", "Blanco", "Naranja"];
 
   const cont = document.getElementById(contenedorId);
   if (!cont) return;
@@ -786,6 +978,8 @@ function mostrarEquipos(equipos, contenedorId, modo="torneo") {
     const tact = (sum(equipo, j => _num(j.tactica)) / equipo.length).toFixed(2);
     const sta  = (sum(equipo, j => _num(j.estamina)) / equipo.length).toFixed(2);
     const fifaAvg = Math.round(sum(equipo, j => calcularFifa(j)) / equipo.length);
+    const edadMedia = mediaEdad(equipo);
+    const edadTxt = edadMedia == null ? "" : ` | EDAD: ${edadMedia.toFixed(1)}`;
 
     const capitan = equipo.reduce((best, p) => (calcularFifa(p) > calcularFifa(best) ? p : best), equipo[0]);
 
@@ -793,7 +987,7 @@ function mostrarEquipos(equipos, contenedorId, modo="torneo") {
     if (modo === "torneo") {
       titulo = `<span class="circle ${colores[idx % colores.length]}"></span> Equipo ${nombresColores[idx % nombresColores.length]}`;
     } else if (modo === "manual") {
-      // Manual: Equipo 1 (Azul), 2 (Rojo), 3 (Verde), 4 (Blanco), 5 (Naranja)
+      // Manual: Equipo 1 (Azul), 2 (Rojo), 3 (Negro), 4 (Blanco), 5 (Naranja)
       titulo = `<span class="circle ${colores[idx % colores.length]}"></span> Equipo ${idx + 1}`;
     } else {
       // Partido (histórico): mantiene el estilo anterior de 2 equipos
@@ -812,7 +1006,7 @@ function mostrarEquipos(equipos, contenedorId, modo="torneo") {
       <div class="col-md-6 mb-3">
         <div class="equipo-box">
           <h4>${titulo}</h4>
-          <p>ATK: ${atk} | DEF: ${def} | TACT: ${tact} | STA: ${sta} | FIFA: ${fifaAvg}</p>
+          <p>ATK: ${atk} | DEF: ${def} | TACT: ${tact} | STA: ${sta} | FIFA: ${fifaAvg}${edadTxt}</p>
           <ul class="list-group">${lista}</ul>
         </div>
       </div>`;
@@ -832,7 +1026,7 @@ function initManualTab() {
   const estilos = [
     { bg:"#eef5ff", border:"#cfe2ff", circle:"azul-circle",  label:"Equipo 1" },
     { bg:"#ffe2e6", border:"#f5a6a6", circle:"rojo-circle",  label:"Equipo 2" },
-    { bg:"#e8f7ec", border:"#bfe7c9", circle:"verde-circle", label:"Equipo 3" },
+    { bg:"#ececec", border:"#bdbdbd", circle:"negro-circle", label:"Equipo 3" },
     { bg:"#f8f9fa", border:"#d6d8db", circle:"blanco-circle",label:"Equipo 4" },
     { bg:"#fff0e6", border:"#ffd2b3", circle:"naranja-circle",label:"Equipo 5" },
   ];
@@ -1338,6 +1532,253 @@ async function mostrarHistorial() {
   }
 }
 
+/* =========================================================
+   TORNEOS EN HISTORIAL: clasificación (1º, 2º, 3º, 4º...), equipos y MVP
+   Se guardan en la hoja "Torneos" del Apps Script (type=saveTournament)
+   ========================================================= */
+const COLORES_EQUIPOS = [
+  { nombre: "Azul",    circle: "azul-circle" },
+  { nombre: "Rojo",    circle: "rojo-circle" },
+  { nombre: "Negro",   circle: "negro-circle" },
+  { nombre: "Blanco",  circle: "blanco-circle" },
+  { nombre: "Naranja", circle: "naranja-circle" },
+];
+const LS_KEY_ULTIMO_TORNEO = "solarfc_ultimoTorneoGenerado";
+const MEDALLAS = ["🥇", "🥈", "🥉"];
+
+let torneoFormEquipos = [];   // [{ color, puesto, jugadores: [nombres] }]
+
+const escHTML = v => String(v == null ? "" : v)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const circleDeColor = color => (COLORES_EQUIPOS.find(c => c.nombre === color) || {}).circle || "";
+
+/** Guarda los equipos que acaba de generar la pestaña "Torneo" para precargarlos al guardar el resultado */
+function guardarUltimoTorneoGenerado(equipos) {
+  const data = equipos.map((eq, i) => ({
+    color: COLORES_EQUIPOS[i % COLORES_EQUIPOS.length].nombre,
+    jugadores: (eq || []).map(j => j.nombre),
+  }));
+  try { localStorage.setItem(LS_KEY_ULTIMO_TORNEO, JSON.stringify({ equipos: data, ts: Date.now() })); } catch (e) { /* sin almacenamiento */ }
+  actualizarBotonCargarGenerados();
+}
+
+function leerUltimoTorneoGenerado() {
+  try {
+    const raw = localStorage.getItem(LS_KEY_ULTIMO_TORNEO);
+    const data = raw ? JSON.parse(raw) : null;
+    return data && Array.isArray(data.equipos) && data.equipos.length ? data : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function actualizarBotonCargarGenerados() {
+  const btn = document.getElementById("torneo-cargar-generados");
+  if (btn) btn.hidden = !leerUltimoTorneoGenerado();
+}
+
+/** Ajusta el formulario a `n` equipos conservando lo ya rellenado */
+function ajustarNumEquiposTorneo(n) {
+  const nuevos = [];
+  for (let i = 0; i < n; i++) {
+    nuevos.push(torneoFormEquipos[i] || { color: COLORES_EQUIPOS[i].nombre, puesto: i + 1, jugadores: [] });
+  }
+  // Si al quitar equipos algún puesto queda fuera de rango o repetido, se reasignan en orden
+  const puestos = nuevos.map(eq => eq.puesto);
+  if (puestos.some(p => p > n) || new Set(puestos).size !== n) nuevos.forEach((eq, i) => { eq.puesto = i + 1; });
+  torneoFormEquipos = nuevos;
+}
+
+function renderFormTorneo() {
+  const cont = document.getElementById("torneo-equipos-form");
+  if (!cont) return;
+  const n = torneoFormEquipos.length;
+  const usados = new Set(torneoFormEquipos.flatMap(eq => eq.jugadores.map(normNombre)));
+  const disponibles = (jugadores || []).filter(j => !usados.has(normNombre(j.nombre)));
+
+  cont.innerHTML = torneoFormEquipos.map((eq, i) => {
+    const opcionesColor = COLORES_EQUIPOS.map(c =>
+      `<option value="${c.nombre}" ${c.nombre === eq.color ? "selected" : ""}>${c.nombre}</option>`).join("");
+    const opcionesPuesto = Array.from({ length: n }, (_, k) =>
+      `<option value="${k + 1}" ${k + 1 === eq.puesto ? "selected" : ""}>${MEDALLAS[k] || ""} ${k + 1}º</option>`).join("");
+    const chips = eq.jugadores.map((nombre, k) =>
+      `<span class="chip-jugador chip-torneo">${escHTML(nombre)}<button type="button" class="chip-quitar" data-equipo="${i}" data-quitar="${k}" aria-label="Quitar ${escHTML(nombre)}">&times;</button></span>`).join("")
+      || `<span class="text-muted small">Sin jugadores todavía</span>`;
+    const opcionesJugador = disponibles.map(j => `<option value="${escHTML(j.nombre)}">${escHTML(j.nombre)}</option>`).join("");
+    return `
+      <div class="col">
+        <div class="torneo-equipo-edit">
+          <div class="d-flex gap-2 align-items-center">
+            <span class="circle ${circleDeColor(eq.color)}"></span>
+            <select class="form-select form-select-sm" data-equipo="${i}" data-campo="color" aria-label="Color del equipo">${opcionesColor}</select>
+            <select class="form-select form-select-sm" data-equipo="${i}" data-campo="puesto" aria-label="Puesto" style="max-width:7.5rem">${opcionesPuesto}</select>
+          </div>
+          <div class="chips">${chips}</div>
+          <select class="form-select form-select-sm" data-equipo="${i}" data-campo="anadir" aria-label="Añadir jugador">
+            <option value="">+ Añadir jugador…</option>${opcionesJugador}
+          </select>
+        </div>
+      </div>`;
+  }).join("");
+
+  // MVP: sugerencias con los jugadores del torneo (se puede escribir cualquier nombre)
+  const lista = document.getElementById("torneo-mvp-lista");
+  if (lista) {
+    const participantes = torneoFormEquipos.flatMap(eq => eq.jugadores);
+    lista.innerHTML = (participantes.length ? participantes : (jugadores || []).map(j => j.nombre))
+      .map(nm => `<option value="${escHTML(nm)}"></option>`).join("");
+  }
+}
+
+function initTorneoHistorial() {
+  const fecha = document.getElementById("torneo-fecha");
+  const numSel = document.getElementById("torneo-num-equipos");
+  const cont = document.getElementById("torneo-equipos-form");
+  if (!fecha || !numSel || !cont) return;
+
+  fecha.value = fechaHoyISO();
+  ajustarNumEquiposTorneo(parseInt(numSel.value, 10) || 4);
+  renderFormTorneo();
+  actualizarBotonCargarGenerados();
+
+  numSel.addEventListener("change", () => {
+    ajustarNumEquiposTorneo(parseInt(numSel.value, 10) || 4);
+    renderFormTorneo();
+  });
+
+  document.getElementById("torneo-cargar-generados")?.addEventListener("click", () => {
+    const data = leerUltimoTorneoGenerado();
+    if (!data) return;
+    torneoFormEquipos = data.equipos.slice(0, COLORES_EQUIPOS.length).map((eq, i) => ({
+      color: eq.color || COLORES_EQUIPOS[i].nombre,
+      puesto: i + 1,
+      jugadores: [...(eq.jugadores || [])],
+    }));
+    numSel.value = String(torneoFormEquipos.length);
+    renderFormTorneo();
+  });
+
+  cont.addEventListener("change", e => {
+    const el = e.target;
+    const i = Number(el.dataset.equipo);
+    const eq = torneoFormEquipos[i];
+    if (!eq) return;
+    if (el.dataset.campo === "color") eq.color = el.value;
+    if (el.dataset.campo === "puesto") {
+      // Intercambia el puesto con el equipo que ya lo tenía
+      const nuevo = Number(el.value);
+      const otro = torneoFormEquipos.find((x, k) => k !== i && x.puesto === nuevo);
+      if (otro) otro.puesto = eq.puesto;
+      eq.puesto = nuevo;
+    }
+    if (el.dataset.campo === "anadir" && el.value) eq.jugadores.push(el.value);
+    renderFormTorneo();
+  });
+
+  cont.addEventListener("click", e => {
+    const btn = e.target.closest(".chip-quitar");
+    if (!btn) return;
+    const eq = torneoFormEquipos[Number(btn.dataset.equipo)];
+    if (eq) eq.jugadores.splice(Number(btn.dataset.quitar), 1);
+    renderFormTorneo();
+  });
+
+  document.getElementById("torneo-guardar")?.addEventListener("click", guardarTorneo);
+}
+
+async function guardarTorneo() {
+  const btn = document.getElementById("torneo-guardar");
+  const fechaISO = document.getElementById("torneo-fecha")?.value || "";
+  const nombre = (document.getElementById("torneo-nombre")?.value || "").trim();
+  const mvp = (document.getElementById("torneo-mvp")?.value || "").trim();
+
+  if (!fechaISO) { alert("Indica la fecha del torneo."); return; }
+  if (torneoFormEquipos.some(eq => !eq.jugadores.length)) { alert("Todos los equipos necesitan al menos un jugador."); return; }
+  const puestos = torneoFormEquipos.map(eq => eq.puesto);
+  if (new Set(puestos).size !== puestos.length) { alert("Cada equipo debe tener un puesto distinto."); return; }
+  const colores = torneoFormEquipos.map(eq => eq.color);
+  if (new Set(colores).size !== colores.length) { alert("Hay dos equipos con el mismo color."); return; }
+  if (!mvp && !confirm("No has indicado el MVP. ¿Guardar igualmente?")) return;
+
+  const torneo = {
+    fecha: toDMY(fechaISO),
+    nombre,
+    mvp,
+    equipos: [...torneoFormEquipos]
+      .sort((a, b) => a.puesto - b.puesto)
+      .map(eq => ({ puesto: eq.puesto, color: eq.color, jugadores: eq.jugadores })),
+  };
+
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando…'; }
+  try {
+    await postWithRetry({ type: "saveTournament", tournament: torneo }, "torneo guardado");
+    alert("✅ Torneo guardado en el historial.");
+    document.getElementById("torneo-nombre").value = "";
+    document.getElementById("torneo-mvp").value = "";
+    torneoFormEquipos = [];
+    ajustarNumEquiposTorneo(parseInt(document.getElementById("torneo-num-equipos")?.value, 10) || 4);
+    renderFormTorneo();
+    bootstrap.Collapse.getOrCreateInstance(document.getElementById("form-torneo-historial-wrap")).hide();
+    await mostrarTorneos();
+  } catch (err) {
+    console.error("Error guardando torneo:", err);
+    alert("❌ No se pudo guardar el torneo: " + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-floppy-disk"></i> Guardar torneo'; }
+  }
+}
+
+function tarjetaTorneoHTML(t) {
+  const equipos = [...(t.equipos || [])].sort((a, b) => _num(a.puesto) - _num(b.puesto));
+  const mvpKey = normNombre(t.mvp);
+  const filas = equipos.map(eq => {
+    const p = _num(eq.puesto);
+    const marca = MEDALLAS[p - 1]
+      ? `<span class="torneo-medalla">${MEDALLAS[p - 1]}</span>`
+      : `<span class="torneo-puesto-num">${p}º</span>`;
+    const chips = (eq.jugadores || []).map(nm => {
+      const esMvp = mvpKey && normNombre(nm) === mvpKey;
+      return `<span class="chip-jugador ${esMvp ? "chip-mvp" : "chip-torneo"}">${esMvp ? "⭐ " : ""}${escHTML(nm)}</span>`;
+    }).join("");
+    return `
+      <div class="torneo-puesto puesto-${p}">
+        <div class="torneo-puesto-head">${marca}<span class="circle ${circleDeColor(eq.color)}"></span> Equipo ${escHTML(eq.color)}</div>
+        <div class="jugadores-fila">${chips}</div>
+      </div>`;
+  }).join("");
+
+  return `
+    <div class="col">
+      <div class="torneo-card">
+        <div class="torneo-card-head">
+          <div>
+            <div class="torneo-card-nombre"><i class="fas fa-trophy" style="color:var(--sf-gold)"></i> ${escHTML(t.nombre || "Torneo")}</div>
+            <div class="torneo-card-fecha"><i class="fas fa-calendar-day"></i> ${formatFechaHistorial(t.fecha)}</div>
+          </div>
+          ${t.mvp ? `<span class="torneo-mvp" title="MVP del torneo">⭐ MVP: ${escHTML(t.mvp)}</span>` : ""}
+        </div>
+        ${filas}
+      </div>
+    </div>`;
+}
+
+async function mostrarTorneos() {
+  const cont = document.getElementById("lista-torneos");
+  if (!cont) return;
+  try {
+    const data = await getJSON(`${GAS_URL}?type=tournaments&ts=${Date.now()}`);
+    // Un Apps Script sin el endpoint de torneos devuelve la lista de jugadores: la descartamos
+    const torneos = (Array.isArray(data) ? data : []).filter(t => t && Array.isArray(t.equipos));
+    torneos.sort((a, b) => (parseFechaPartido(b.fecha) || 0) - (parseFechaPartido(a.fecha) || 0));
+    cont.innerHTML = torneos.length
+      ? torneos.map(tarjetaTorneoHTML).join("")
+      : `<p class="text-muted">Todavía no hay torneos guardados.</p>`;
+  } catch (err) {
+    console.error("Error cargando torneos:", err);
+    cont.innerHTML = `<p class="text-muted">No se pudieron cargar los torneos.</p>`;
+  }
+}
+
 /* ===========================================================
    ALGORTIMO EQUILIBRADO PARA PARTIDO (2 EQUIPOS)
    Pesos: ATK 30%, DEF 30%, TACT 20%, STA 20%
@@ -1724,6 +2165,7 @@ function generarEquiposTorneo() {
   const seed = seedSnake(seleccionados, k, target);
   const equipos = optimizeEquipos(seed, target, 4800);
   mostrarEquipos(equipos, "resultado-torneo", "torneo");
+  guardarUltimoTorneoGenerado(equipos);
 }
 
 /* ========== Arranque ========== */
@@ -1732,7 +2174,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   await Promise.all([cargarAsistencias(), cargarUltimoPartidoGeneradoRemoto()]);
   await cargarJugadores();
-  await mostrarHistorial();
+  initTorneoHistorial();
+  await Promise.all([mostrarHistorial(), mostrarTorneos()]);
 
   // "Editar equipos" en Asistencia y Resultado: muestra/oculta las listas de jugadores
   const btnEditarEquipos = document.getElementById("editar-equipos-asistencia");
@@ -1787,7 +2230,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (selOrden) selOrden.addEventListener("change", () => ordenarDesdeSelect(selOrden.value));
 
   // ⟵ Mapeo de columnas ordenables (alineado con las <th> de la tabla; null = no ordenable)
-  const columnas = [null, "nombre", null, "ataque", "defensa", "tactica", "estamina", "partidosJugados", "puntualidad", "balance", "pagos", "media", "fifa", null, null];
+  const columnas = [null, "nombre", null, "ataque", "defensa", "tactica", "estamina", "partidosJugados", "puntualidad", "edad", "balance", "pagos", "media", "fifa", null, null];
   document.querySelectorAll("#tabla-jugadores thead th").forEach((th, index) => {
     const columna = columnas[index];
     if (columna) {

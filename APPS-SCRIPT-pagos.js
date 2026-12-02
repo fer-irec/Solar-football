@@ -1,6 +1,6 @@
 /*******************************************************
  * SOLAR football - Google Apps Script WebApp Backend
- * Version: 2026-10-29_v8 (rangos fijos + grupos + pagos + últimos equipos)
+ * Version: 2026-12-02_v9 (rangos fijos + grupos + pagos + últimos equipos + torneos)
  *
  * Players ranges (según tu sheet):
  *  - Habituales: 10..69
@@ -14,16 +14,18 @@
  *  GET  /exec?type=matches          -> matches (array)
  *  GET  /exec?type=payments         -> pagos (array) [{ fecha, pagador }]
  *  GET  /exec?type=lastTeams        -> últimos equipos generados { azul:[...], rojo:[...], ts }
+ *  GET  /exec?type=tournaments      -> torneos (array) [{ fecha, nombre, equipos:[{puesto,color,jugadores}], mvp }]
  *  GET  /exec?type=debug            -> info (json)
  *
  *  POST /exec  {type:"incAttendance", names:[...]}     -> "Asistencia actualizada"
  *  POST /exec  {type:"saveMatch", match:{...}}         -> "Partido guardado en matches"
  *  POST /exec  {type:"savePayment", payment:{...}}     -> "Pago guardado en Pagos"
  *  POST /exec  {type:"saveLastTeams", teams:{...}}     -> "Equipos guardados"
+ *  POST /exec  {type:"saveTournament", tournament:{...}} -> "Torneo guardado"
  *******************************************************/
 
 const CONFIG = {
-  VERSION: "2026-10-29_v8",
+  VERSION: "2026-12-02_v9",
 
   SPREADSHEET_ID: "1yGaw8xyMCeHgM7waTTqM9szPg8AMiHz3DWBDn_RVtpg",
   PLAYERS_SHEET_GID: 2089846182,
@@ -46,10 +48,12 @@ const CONFIG = {
   COL_ESTAMINA: 5,      // E
   COL_PUNTUALIDAD: 8,   // H
   COL_ASISTENCIA: 9,    // I
+  COL_NACIMIENTO: 10,   // J  👈 NUEVO: año de nacimiento
 
   MATCHES_SHEET_NAME: "matches",
   PAYMENTS_SHEET_NAME: "Pagos",   // hoja del historial de pagos
-  LAST_TEAMS_PROP: "LAST_TEAMS",   // 👈 NUEVO: Script Property con los últimos equipos generados
+  LAST_TEAMS_PROP: "LAST_TEAMS",   // Script Property con los últimos equipos generados
+  TOURNAMENTS_SHEET_NAME: "Torneos", // 👈 NUEVO: clasificación final de cada torneo
 };
 
 /* =========================
@@ -70,6 +74,9 @@ function doGet(e) {
 
     case "lastTeams":                     // 👈 NUEVO
       return json_(getLastTeams_());
+
+    case "tournaments":                   // 👈 NUEVO
+      return json_(getTournaments_());
 
     case "debug":
       return json_(getDebug_());
@@ -122,6 +129,11 @@ function doPost(e) {
       return text_("Equipos guardados");
     }
 
+    if (type === "saveTournament") {       // 👈 NUEVO
+      saveTournament_(payload.tournament || {});
+      return text_("Torneo guardado");
+    }
+
     return text_(`Error: type desconocido "${type}"`);
   } catch (err) {
     return text_(`Error: ${err.message}`);
@@ -147,8 +159,8 @@ function readPlayersRange_(sh, startRow, endRow, grupo) {
   if (endRow < startRow) return [];
   const numRows = endRow - startRow + 1;
 
-  // Leemos A:I
-  const values = sh.getRange(startRow, 1, numRows, CONFIG.COL_ASISTENCIA).getValues();
+  // Leemos A:J (hasta el año de nacimiento)
+  const values = sh.getRange(startRow, 1, numRows, Math.max(CONFIG.COL_ASISTENCIA, CONFIG.COL_NACIMIENTO)).getValues();
   const out = [];
 
   for (let i = 0; i < values.length; i++) {
@@ -170,6 +182,7 @@ function readPlayersRange_(sh, startRow, endRow, grupo) {
 
       puntualidad: toNumber_(row[CONFIG.COL_PUNTUALIDAD - 1], 3) || 3,
       asistencia: toNumber_(row[CONFIG.COL_ASISTENCIA - 1], 0),
+      nacimiento: toBirthYear_(row[CONFIG.COL_NACIMIENTO - 1]),   // 👈 NUEVO
     });
   }
   return out;
@@ -420,6 +433,69 @@ function saveLastTeams_(teams) {
 }
 
 /* =========================
+   Torneos (clasificación 1º-4º, equipos y MVP)   👈 BLOQUE NUEVO
+   Hoja "Torneos": createdAt | fecha | nombre | equipos (JSON) | mvp
+   equipos = [{ puesto: 1, color: "Azul", jugadores: ["...", ...] }, ...]
+   ========================= */
+function getTournaments_() {
+  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const sh = ensureTorneosSheet_(ss);
+
+  const lastRow = sh.getLastRow();
+  if (lastRow < 2) return [];
+
+  const values = sh.getRange(2, 1, lastRow - 1, 5).getValues();
+  const out = [];
+  for (const r of values) {
+    let equipos = [];
+    try { equipos = JSON.parse(r[3] || "[]"); } catch (e) { equipos = []; }
+    if (!Array.isArray(equipos) || !equipos.length) continue;
+    out.push({
+      fecha: formatFechaPago_(r[1]),  // B
+      nombre: normName_(r[2]),        // C
+      equipos,                        // D
+      mvp: normName_(r[4]),           // E
+    });
+  }
+  return out;
+}
+
+function saveTournament_(t) {
+  const equipos = (Array.isArray(t.equipos) ? t.equipos : [])
+    .map(eq => ({
+      puesto: Number(eq.puesto) || 0,
+      color: normName_(eq.color),
+      jugadores: (Array.isArray(eq.jugadores) ? eq.jugadores : []).map(normName_).filter(Boolean),
+    }))
+    .filter(eq => eq.puesto > 0 && eq.jugadores.length)
+    .sort((a, b) => a.puesto - b.puesto);
+  if (equipos.length < 2) throw new Error("Faltan equipos en el torneo");
+
+  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const sh = ensureTorneosSheet_(ss);
+  const fila = sh.getLastRow() + 1;
+  sh.getRange(fila, 2).setNumberFormat("@");   // la fecha se guarda como texto dd/MM/yyyy
+  sh.getRange(fila, 1, 1, 5).setValues([[
+    new Date(),                   // A createdAt
+    String(t.fecha || ""),        // B fecha (dd/MM/yyyy)
+    normName_(t.nombre),          // C nombre del torneo (opcional)
+    JSON.stringify(equipos),      // D equipos con puesto y jugadores
+    normName_(t.mvp),             // E MVP
+  ]]);
+}
+
+function ensureTorneosSheet_(ss) {
+  let sh = ss.getSheetByName(CONFIG.TOURNAMENTS_SHEET_NAME);
+  if (!sh) {
+    sh = ss.insertSheet(CONFIG.TOURNAMENTS_SHEET_NAME);
+    sh.appendRow(["createdAt", "fecha", "nombre", "equipos", "mvp"]);
+    sh.getRange("A1:E1").setFontWeight("bold");
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+/* =========================
    DEBUG
    ========================= */
 function getDebug_() {
@@ -493,6 +569,13 @@ function text_(txt) {
 /* =========================
    Utils
    ========================= */
+/** Año de nacimiento a partir de la celda (número 1992, texto "1992" o una fecha). 0 si no hay dato válido. */
+function toBirthYear_(v) {
+  if (v instanceof Date) return isNaN(v) ? 0 : v.getFullYear();
+  const m = String(v == null ? "" : v).match(/(19|20)\d{2}/);
+  return m ? Number(m[0]) : 0;
+}
+
 function normName_(v) {
   return (v == null) ? "" : String(v).trim();
 }
