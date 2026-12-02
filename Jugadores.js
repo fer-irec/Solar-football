@@ -117,6 +117,7 @@ const normNombre = v => _trim(v)
   .toLowerCase()
   .normalize("NFD").replace(/[\u0300-\u036f]/g, "")   // fuera acentos
   .replace(/\(\s*gk\s*\)/g, " ")                      // fuera la etiqueta de portero
+  .replace(/[*†+]/g, " ")                             // fuera marcas sueltas ("Manu* †", "Manu* +")
   .replace(/\s+/g, " ")
   .trim();
 
