@@ -1004,11 +1004,12 @@ function fotoJugadorHTML(nombre) {
 }
 
 /* ========== Mostrar equipos (Partido/Torneo/Manual) ========== */
+// Nombres con ambientación One Piece (Torneo, y Manual con 4 equipos), en el orden de colores
+const NOMBRES_ONE_PIECE = ["Marines (Azul)", "Straw Hat Pirates (Rojo)", "Blackbeard Pirates (Negro)", "Whitebeard Pirates (Blanco)", "Equipo Naranja"];
+
 function mostrarEquipos(equipos, contenedorId, modo="torneo") {
   const colores = ["azul-circle", "rojo-circle", "negro-circle", "blanco-circle", "naranja-circle"];
   const nombresColores = ["Azul", "Rojo", "Negro", "Blanco", "Naranja"];
-  // Torneo con ambientación One Piece
-  const nombresTorneo = ["Marines (Azul)", "Straw Hat Pirates (Rojo)", "Blackbeard Pirates (Negro)", "Whitebeard Pirates (Blanco)", "Equipo Naranja"];
 
   const cont = document.getElementById(contenedorId);
   if (!cont) return;
@@ -1030,10 +1031,11 @@ function mostrarEquipos(equipos, contenedorId, modo="torneo") {
 
     let titulo = "";
     if (modo === "torneo") {
-      titulo = `<span class="circle ${colores[idx % colores.length]}"></span> ${nombresTorneo[idx % nombresTorneo.length]}`;
+      titulo = `<span class="circle ${colores[idx % colores.length]}"></span> ${NOMBRES_ONE_PIECE[idx % NOMBRES_ONE_PIECE.length]}`;
     } else if (modo === "manual") {
-      // Manual: Equipo 1 (Azul), 2 (Rojo), 3 (Negro), 4 (Blanco), 5 (Naranja)
-      titulo = `<span class="circle ${colores[idx % colores.length]}"></span> Equipo ${idx + 1}`;
+      // Manual: Equipo 1 (Azul), 2 (Rojo), 3 (Negro), 4 (Blanco), 5 (Naranja); con 4 equipos, nombres One Piece
+      const nombre = equipos.length === 4 ? NOMBRES_ONE_PIECE[idx] : `Equipo ${idx + 1}`;
+      titulo = `<span class="circle ${colores[idx % colores.length]}"></span> ${nombre}`;
     } else {
       // Partido (histórico): mantiene el estilo anterior de 2 equipos
       titulo = (idx === 0)
@@ -1128,7 +1130,7 @@ function initManualTab() {
       columns.insertAdjacentHTML("beforeend", `
         <div class="${colClass}">
           <div class="equipo-box" style="background:${st.bg};border:2px solid ${st.border};">
-            <h5><span class="circle ${st.circle}"></span> ${st.label}</h5>
+            <h5><span class="circle ${st.circle}"></span> ${k === 4 ? NOMBRES_ONE_PIECE[t - 1] : st.label}</h5>
             <p class="text-muted" id="contador-manual-${t}">Seleccionados: 0</p>
             <form id="form-manual-${t}" class="mb-3"></form>
           </div>
