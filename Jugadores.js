@@ -1007,6 +1007,8 @@ function fotoJugadorHTML(nombre) {
 function mostrarEquipos(equipos, contenedorId, modo="torneo") {
   const colores = ["azul-circle", "rojo-circle", "negro-circle", "blanco-circle", "naranja-circle"];
   const nombresColores = ["Azul", "Rojo", "Negro", "Blanco", "Naranja"];
+  // Torneo con ambientación One Piece
+  const nombresTorneo = ["Marines (Azul)", "Straw Hat Pirates (Rojo)", "Blackbeard Pirates (Negro)", "Whitebeard Pirates (Blanco)", "Equipo Naranja"];
 
   const cont = document.getElementById(contenedorId);
   if (!cont) return;
@@ -1028,7 +1030,7 @@ function mostrarEquipos(equipos, contenedorId, modo="torneo") {
 
     let titulo = "";
     if (modo === "torneo") {
-      titulo = `<span class="circle ${colores[idx % colores.length]}"></span> Equipo ${nombresColores[idx % nombresColores.length]}`;
+      titulo = `<span class="circle ${colores[idx % colores.length]}"></span> ${nombresTorneo[idx % nombresTorneo.length]}`;
     } else if (modo === "manual") {
       // Manual: Equipo 1 (Azul), 2 (Rojo), 3 (Negro), 4 (Blanco), 5 (Naranja)
       titulo = `<span class="circle ${colores[idx % colores.length]}"></span> Equipo ${idx + 1}`;
